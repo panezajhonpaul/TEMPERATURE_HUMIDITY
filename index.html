@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DHT11 Monitor</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 800px; margin: 0 auto; padding: 16px; background: #f4f6f8; }
+  .cards { display: flex; gap: 12px; }
+  .card { flex: 1; background: #fff; border-radius: 12px; padding: 16px; text-align: center; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+  .value { font-size: 2.5rem; font-weight: 700; }
+  .small { color: #666; font-size: .9rem; }
+  .offline { color: #d00; font-weight: 600; }
+  .chartbox { background: #fff; border-radius: 12px; padding: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.1); }
+</style>
+</head>
+<body>
+<h2>DHT11 Monitor</h2>
+
+<div class="cards">
+  <div class="card"><div class="small">Temperature</div><div class="value" id="temp">--</div></div>
+  <div class="card"><div class="small">Humidity</div><div class="value" id="hum">--</div></div>
+</div>
+<p class="small" id="updated">Waiting for data...</p>
+
+<div class="chartbox"><canvas id="chart"></canvas></div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+import { getDatabase, ref, onValue }
+  from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBuf5Nxlp_fsKw6GvjBNSPkQo7P5OWLOOg",
+  authDomain: "dht11-monitor-4f203.firebaseapp.com",
+  databaseURL: "https://dht11-monitor-4f203-default-rtdb.asia-southeast1.firebasedatabase.app/",
+  projectId: "dht11-monitor-4f203"
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const $ = id => document.getElementById(id);
+
+let lastTs = 0;
+let chart;
+
+function refreshStatus() {
+  if (!lastTs) return;
+  const offline = (Date.now() / 1000 - lastTs) > 120;
+  const el = $("updated");
+  el.textContent = "Last update: " + new Date(lastTs * 1000).toLocaleString() +
+                   (offline ? "  (DEVICE OFFLINE)" : "");
+  el.className = offline ? "small offline" : "small";
+}
+setInterval(refreshStatus, 5000);
+
+// current value
+onValue(ref(db, "sensor/latest"), snap => {
+  const d = snap.val();
+  if (!d) return;
+  $("temp").textContent = d.temperature.toFixed(1) + " °C";
+  $("hum").textContent = d.humidity.toFixed(1) + " %";
+  lastTs = d.timestamp;
+  refreshStatus();
+});
+
+// history: only the 10 newest readings, sorted by time
+onValue(ref(db, "sensor/history"), snap => {
+  const rows = Object.values(snap.val() || {})
+    .filter(r => r && r.timestamp)
+    .sort((a, b) => a.timestamp - b.timestamp)
+    .slice(-10);
+
+  const labels = rows.map(r => new Date(r.timestamp * 1000).toLocaleTimeString());
+  const temps = rows.map(r => r.temperature);
+  const hums = rows.map(r => r.humidity);
+
+  if (!chart) {
+    chart = new Chart($("chart"), {
+      type: "line",
+      data: { labels, datasets: [
+        { label: "Temperature (°C)", data: temps, borderColor: "#e5484d", tension: 0.3 },
+        { label: "Humidity (%)", data: hums, borderColor: "#3b82f6", tension: 0.3 }
+      ]}
+    });
+  } else {
+    chart.data.labels = labels;
+    chart.data.datasets[0].data = temps;
+    chart.data.datasets[1].data = hums;
+    chart.update();
+  }
+});
+</script>
+</body>
+</html>
